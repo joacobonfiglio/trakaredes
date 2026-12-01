@@ -21,6 +21,15 @@ Botón **Copia de seguridad** (arriba a la derecha):
 
 La app avisa si pasan más de 7 días sin descargar una copia.
 
+## Acceso con usuario y contraseña
+
+`proxy.js` pide usuario y contraseña antes de mostrar cualquier página (Basic Auth, verificado en el servidor de Vercel).
+
+1. Vercel → proyecto → **Settings → Environment Variables**: crear `TRAKA_USER` y `TRAKA_PASS` (entorno Production y Preview).
+2. **Deployments → ⋯ → Redeploy** para que tomen efecto.
+
+Sin esas dos variables, la web muestra un aviso y no deja entrar a nadie.
+
 ## Deploy en Vercel
 
 1. Crear un repo en GitHub (por ejemplo `traka-contenidos`) y subir estos archivos.

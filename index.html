@@ -49,9 +49,13 @@ main{padding:clamp(16px,2.5vw,32px) max(3vw,16px) 80px;max-width:1440px;margin:0
 .head .sub{color:var(--mute);font-size:15px;width:100%;margin-top:-6px}
 .feed{display:grid;grid-template-columns:minmax(0,420px) minmax(0,1fr);gap:clamp(20px,3vw,44px);align-items:start}
 .phone{background:var(--carbon);border-radius:40px;padding:11px;box-shadow:0 30px 60px -30px rgba(28,27,26,.55);position:sticky;top:132px}
+.phone.full{position:static}
+.phone.full .screen{height:auto}
+.phone.full .ig-scroll{overflow:visible}
+.phone:not(.full) .ig-scroll{scrollbar-width:thin}
 .screen{background:#fff;color:#111;border-radius:30px;overflow:hidden;height:min(78vh,820px);display:flex;flex-direction:column}
 .ig-bar{display:flex;align-items:center;justify-content:space-between;padding:14px 18px 6px;font-weight:700;font-size:16px}
-.ig-scroll{overflow-y:auto;flex:1;scrollbar-width:none}
+.ig-scroll{overflow-y:auto;flex:1}
 .ig-prof{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center;padding:6px 16px 10px}
 .ig-prof .av{width:78px;height:78px;font-size:26px;box-shadow:0 0 0 3px #fff,0 0 0 5px #ddd}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;font-size:12px;line-height:1.25}
@@ -271,7 +275,7 @@ const mb=n=>(n/1048576).toFixed(n<10485760?1:0).replace('.',',')+' MB';
 const sizeH=n=>n>=1073741824?(n/1073741824).toFixed(1).replace('.',',')+' GB':mb(n);
 
 let S={clients:[],posts:[],ready:false,lastBackup:null};
-let ui={client:null,view:'feed',month:TODAY.slice(0,7),ratio:'34',clean:false,ideas:true,tab:'grid'};
+let ui={client:null,view:'feed',month:TODAY.slice(0,7),ratio:'34',clean:false,ideas:true,tab:'grid',full:true};
 try{Object.assign(ui,JSON.parse(localStorage.getItem('traka-ui')||'{}'))}catch(e){}
 const saveUi=()=>{try{localStorage.setItem('traka-ui',JSON.stringify(ui))}catch(e){}};
 
@@ -529,7 +533,7 @@ function renderFeed(m){
     ${c.driveFolder?`<a class="btn" href="${esc(driveLink(c))}" target="_blank" rel="noopener">${ic('drive')}Carpeta en Drive</a>`:''}
     <p class="sub">Arrastrá una publicación sobre otra para intercambiar sus fechas y probar cómo queda el orden del feed.</p></div>
   <div class="feed">
-    <div class="phone${ui.clean?' clean':''}"><div class="screen">
+    <div class="phone${ui.clean?' clean':''}${ui.full?' full':''}"><div class="screen">
       <div class="ig-bar"><span>${esc(c.handle||c.name)}</span>${ic('plus')}</div>
       <div class="ig-scroll">
         <div class="ig-prof">${avatar(c)}<div class="stats"><div><b>${pub}</b>publicaciones</div><div><b>${planned}</b>planificadas</div><div><b>${inMon.length}</b>este mes</div></div></div>
@@ -552,6 +556,7 @@ function renderFeed(m){
           <div class="ctrls">
             <div class="ctrl">Formato de la grilla<span class="seg"><button data-ratio="34" aria-pressed="${ui.ratio==='34'}">3:4 actual</button><button data-ratio="11" aria-pressed="${ui.ratio==='11'}">1:1</button></span></div>
             <div class="ctrl">Mostrar ideas sin aprobar<button class="sw" role="switch" data-sw="ideas" aria-checked="${ui.ideas}" aria-label="Mostrar ideas"></button></div>
+            <div class="ctrl">Mostrar el feed completo<button class="sw" role="switch" data-sw="full" aria-checked="${ui.full}" aria-label="Feed completo"></button></div>
             <div class="ctrl">Vista limpia, como lo verá el público<button class="sw" role="switch" data-sw="clean" aria-checked="${ui.clean}" aria-label="Vista limpia"></button></div>
           </div>
           <p class="hint">Fijá hasta 3 publicaciones desde el editor para verlas arriba del todo. Próximo mes: ${S.posts.filter(p=>p.clientId===c.id&&(p.date||'').startsWith(nextMon)).length} cargadas.</p>
@@ -761,7 +766,7 @@ async function openBackup(){
       <div><button class="btn primary" data-act="doExport">${ic('down')}Descargar copia</button></div>
     </div>
     <div class="bkbox"><h3>Importar copia</h3>
-      <p>Reemplaza lo que hay ahora por el contenido de una copia descargada (.zip).</p>
+      <p>Sumá el contenido de un .zip a lo que ya tenés, o reemplazá todo por una copia descargada.</p>
       <div id="impzone"><button class="btn" data-act="pickImport">${ic('up')}Elegir archivo</button></div>
     </div>
     <p class="note" style="margin:0">Espacio usado en el navegador: ${used!=null?esc(sizeH(used))+(quota?' de '+esc(sizeH(quota))+' disponibles':''):'sin datos'}.${persisted===false?' El navegador todavía no marcó estos datos como permanentes: no borres los datos de este sitio al limpiar la caché.':persisted?' Datos marcados como permanentes en este navegador.':''}</p>
@@ -782,9 +787,26 @@ async function onImportFile(file){
   try{
     pending=await parseBackup(file);const d=pending.data;
     const when=d.exportedAt?new Date(d.exportedAt).toLocaleString('es-AR',{dateStyle:'medium',timeStyle:'short'}):'fecha desconocida';
-    z.innerHTML=`<div class="alert" style="margin:0"><span>Copia del <b>${esc(when)}</b>: ${d.clients.length} clientes, ${d.posts.length} publicaciones y ${pending.media.length} archivos.<br>Va a <b>reemplazar</b> lo que hay ahora (${S.clients.length} clientes, ${S.posts.length} publicaciones). Si no estás seguro, descargá antes una copia de lo actual.</span></div>
-      <div class="mrow"><button class="btn primary" data-act="doImport">Sí, importar y reemplazar</button><button class="btn" data-act="cancelImport">Cancelar</button></div>`;
+    z.innerHTML=`<div class="alert" style="margin:0"><span>Copia del <b>${esc(when)}</b>: ${d.clients.length} clientes, ${d.posts.length} publicaciones y ${pending.media.length} archivos.<br><br><b>Añadir</b> suma y actualiza lo que trae la copia sin borrar lo demás. <b>Reemplazar</b> deja solo lo de la copia (ahora tenés ${S.clients.length} clientes y ${S.posts.length} publicaciones).</span></div>
+      <div class="mrow"><button class="btn primary" data-act="doMerge">Añadir a lo actual</button><button class="btn danger" data-act="doImport">Reemplazar todo</button><button class="btn ghost" data-act="cancelImport">Cancelar</button></div>`;
   }catch(e){console.error(e);pending=null;z.innerHTML=`<div class="alert" style="margin:0">${esc(e.message||'No se pudo leer el archivo.')}</div><div class="mrow"><button class="btn" data-act="pickImport">${ic('up')}Elegir otro archivo</button></div>`}
+}
+async function doMerge(){
+  if(!pending)return;const b=pending;pending=null;
+  try{
+    const rm=Array.isArray(b.data.remove)?b.data.remove:[];
+    await IDB.run(['clients','posts','media'],'readwrite',t=>{
+      rm.forEach(id=>t.objectStore('posts').delete(id));
+      b.data.clients.forEach(c=>t.objectStore('clients').put(c));
+      b.data.posts.forEach(p=>t.objectStore('posts').put(p));
+      b.media.forEach(m=>t.objectStore('media').put(m));
+    });
+    b.media.forEach(m=>{if(URLS.has(m.id))URL.revokeObjectURL(URLS.get(m.id));URLS.set(m.id,URL.createObjectURL(m.blob))});
+    const up=(arr,items)=>{items.forEach(x=>{const i=arr.findIndex(y=>y.id===x.id);if(i<0)arr.push(x);else arr[i]=x})};
+    S.posts=S.posts.filter(p=>!rm.includes(p.id));up(S.clients,b.data.clients);up(S.posts,b.data.posts);
+    S.clients.sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+    hideModal();render();toast(`Añadido: ${b.data.posts.length} publicaciones de ${b.data.clients.length} clientes`);
+  }catch(e){console.error(e);toast(storeErr(e))}
 }
 async function doImport(){
   if(!pending)return;const b=pending;pending=null;
@@ -847,6 +869,7 @@ document.addEventListener('click',e=>{
     case 'doExport':doExport();break;
     case 'pickImport':$('#importFile').click();break;
     case 'doImport':doImport();break;
+    case 'doMerge':doMerge();break;
     case 'cancelImport':pending=null;openBackup();break;
   }
 });
