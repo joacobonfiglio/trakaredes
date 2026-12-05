@@ -35,3 +35,9 @@ Sin esas dos variables, la web muestra un aviso y no deja entrar a nadie.
 1. Crear un repo en GitHub (por ejemplo `traka-contenidos`) y subir estos archivos.
 2. En Vercel: **Add New → Project → Import** el repo. Framework: **Other**. Sin comando de build. Deploy.
 3. Cada push a `main` vuelve a publicar. Los datos no se tocan con los deploys, porque viven en el navegador.
+
+## Bolsa de ideas
+
+En cada cliente, la pestaña **Ideas** funciona como un anotador con título y texto libre, guardado automático y eliminación con deshacer. Las notas se guardan dentro del cliente y se incluyen en las copias de seguridad existentes.
+
+**Llevar al calendario** abre una publicación con el título y el texto en notas internas. Elegí fecha y formato y guardá para crearla. Cancelar conserva la nota sin crear publicaciones. La nota original permanece y **Ver publicación** abre la publicación vinculada.

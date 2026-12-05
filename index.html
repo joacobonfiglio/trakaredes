@@ -204,6 +204,13 @@ textarea{resize:vertical;min-height:130px;line-height:1.45}
 @media(max-width:700px){.calh,.calg{display:none}.agenda{display:grid;gap:10px}.cal{background:none;border:0}.aday{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:10px 12px;display:grid;gap:6px}.aday h3{font:700 14px "DM Sans",sans-serif;letter-spacing:0;color:var(--mute)}.aday.today h3{color:var(--fuego)}.board{grid-template-columns:repeat(6,minmax(78vw,1fr))}}
 @media(max-width:600px){.top{gap:8px}.logo span{display:none}.tabs{order:3;width:100%}.tabs button{flex:1;padding:8px 6px}.typesel button{font-size:12px}.phone{border-radius:30px;padding:7px}.screen{border-radius:24px}.bkstat{grid-template-columns:1fr 1fr}}
 @media(prefers-reduced-motion:reduce){.drawer,.toast,.sw::after,.bar i{transition:none}}
+/* Anotador por proyecto */
+.ideas-head{display:flex;justify-content:space-between;gap:16px;align-items:center;margin-bottom:22px}.ideas-head p{color:var(--mute);margin:8px 0 0}
+.notebook{display:grid;grid-template-columns:280px minmax(0,1fr);border:1px solid var(--line);border-radius:18px;overflow:hidden;background:var(--paper);min-height:480px}
+.idea-list{background:var(--soft);padding:12px;display:flex;flex-direction:column;gap:8px;max-height:680px;overflow:auto}
+.idea-card{background:var(--paper);border:1px solid transparent;text-align:left;border-radius:10px;padding:14px;flex:none}.idea-card[aria-pressed=true]{border-color:var(--fuego);box-shadow:inset 3px 0 var(--fuego)}.idea-card b,.idea-card small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.idea-card small{color:var(--mute);margin-top:5px}
+.idea-page{padding:26px;display:flex;flex-direction:column;gap:16px}.idea-page input{font:800 26px Outfit,system-ui;border:0;background:transparent;width:100%;padding:8px 0}.idea-page textarea{width:100%;flex:1;min-height:300px;resize:vertical;border:0;background:repeating-linear-gradient(transparent,transparent 31px,var(--line) 31px,var(--line) 32px);line-height:32px;padding:0}.idea-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.idea-actions .note{margin-right:auto}
+@media(max-width:700px){.notebook{grid-template-columns:1fr}.idea-list{max-height:200px}.idea-page{padding:18px}.ideas-head{align-items:flex-start}.ideas-head h1{font-size:28px}}
 </style>
 </head>
 <body>
@@ -233,6 +240,7 @@ textarea{resize:vertical;min-height:130px;line-height:1.45}
     <button data-v="feed">Feed</button>
     <button data-v="cal">Calendario</button>
     <button data-v="board">Tablero</button>
+    <button data-v="ideas">Ideas</button>
   </nav>
   <button class="btn dark" data-act="backup" id="bkBtn">Copia de seguridad</button>
   <button class="btn primary" id="newBtn"><svg class="i"><use href="#i-plus"/></svg>Nueva publicación</button>
@@ -331,11 +339,13 @@ async function delPost(id){
   await safe(()=>IDB.del('posts',id));
 }
 async function saveClient(c){
+  await ideaWrites;
   c=plain(c);const i=S.clients.findIndex(x=>x.id===c.id);
   if(i<0)S.clients.push(c);else S.clients[i]=c;render();
   await safe(()=>IDB.put('clients',c));
 }
 async function delClient(id){
+  await ideaWrites;
   S.clients=S.clients.filter(c=>c.id!==id);if(ui.client===id)ui.client=null;render();
   await safe(()=>IDB.del('clients',id));
 }
@@ -424,6 +434,7 @@ const EXT={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':
 const extOf=(type,name)=>EXT[type]||(String(name||'').match(/\.([a-z0-9]{2,5})$/i)||[])[1]||'bin';
 
 async function exportBackup(onProgress){
+  await ideaWrites;
   const media=await IDB.all('media');
   const files=[];const index=[];
   for(const [i,m] of media.entries()){
@@ -458,6 +469,7 @@ async function parseBackup(file){
   return {data,media};
 }
 async function applyBackup(b){
+  await ideaWrites;
   await IDB.replaceAll({clients:b.data.clients,posts:b.data.posts,media:b.media});
   URLS.forEach(u=>URL.revokeObjectURL(u));URLS.clear();
   b.media.forEach(m=>URLS.set(m.id,URL.createObjectURL(m.blob)));
@@ -485,7 +497,7 @@ function ph(p){
 const cover=p=>p.media&&p.media[0]&&mu(p.media[0])?mediaEl(p.media[0]):ph(p);
 const daysSince=isoStr=>isoStr?Math.floor((Date.now()-new Date(isoStr))/864e5):null;
 function backupBtn(){
-  const d=daysSince(S.lastBackup);const late=S.posts.length&&(d===null||d>=7);
+  const d=daysSince(S.lastBackup);const late=(S.posts.length||S.clients.some(c=>ideasOf(c).length))&&(d===null||d>=7);
   $('#bkBtn').innerHTML=`${ic('save')}Copia de seguridad${late?'<i class="warn" title="Hace tiempo que no descargás una copia"></i>':''}`;
 }
 
@@ -496,17 +508,64 @@ function render(){
   if(!S.ready)return;
   backupBtn();
   if(ui.client!=='all'&&!client(ui.client))ui.client=S.clients[0]?.id||null;
-  if(ui.view==='feed'&&ui.client==='all')ui.client=S.clients[0]?.id||null;
+  if(['feed','ideas'].includes(ui.view)&&ui.client==='all')ui.client=S.clients[0]?.id||null;
   renderClients();
   const m=$('#main');
   if(!S.clients.length){m.innerHTML=`<div class="emptyc"><h2>Empezá por tu primer cliente</h2><p>Creá la cuenta y empezá a planificar el feed. Si tenés una copia descargada, podés importarla desde “Copia de seguridad”.</p><button class="btn primary" data-act="newClient">${ic('plus')}Nuevo cliente</button></div>`;return}
-  if(ui.view==='feed')renderFeed(m);else if(ui.view==='cal')renderCal(m);else renderBoard(m);
+  $('#newBtn').innerHTML=ic('plus')+(ui.view==='ideas'?'Nueva idea':'Nueva publicación');
+  if(ui.view==='ideas')renderIdeas(m);else if(ui.view==='feed')renderFeed(m);else if(ui.view==='cal')renderCal(m);else renderBoard(m);
   saveUi();
 }
 function renderClients(){
-  const all=ui.view!=='feed'?`<button class="cchip" data-client="all" aria-pressed="${ui.client==='all'}"><span class="av" style="--cc:#1c1b1a">T</span>Todos</button>`:'';
+  const all=!['feed','ideas'].includes(ui.view)?`<button class="cchip" data-client="all" aria-pressed="${ui.client==='all'}"><span class="av" style="--cc:#1c1b1a">T</span>Todos</button>`:'';
   $('#clients').innerHTML=all+S.clients.map(c=>`<button class="cchip" data-client="${esc(c.id)}" aria-pressed="${ui.client===c.id}">${avatar(c)}${esc(c.name)}</button>`).join('')+`<button class="cchip add" data-act="newClient">${ic('plus')}Cliente</button>`;
 }
+
+/* ---------- BOLSA DE IDEAS ---------- */
+let selectedIdea=null, ideaWrites=Promise.resolve(), ideaPending=0, ideaFailed=false;
+const ideasOf=c=>Array.isArray(c?.ideas)?c.ideas:[];
+function queueIdeas(c){
+  const snapshot=plain(c);ideaPending++;
+  if($('#idea-save'))$('#idea-save').textContent='Guardando…';
+  const job=ideaWrites.then(()=>IDB.put('clients',snapshot));
+  ideaWrites=job.catch(e=>{ideaFailed=true;toast(storeErr(e))}).finally(()=>{
+    ideaPending--;if($('#idea-save'))$('#idea-save').textContent=ideaFailed?'No se pudo guardar. Reintentá.':ideaPending?'Guardando…':'Guardado en este navegador';
+  });
+  return job;
+}
+async function newIdea(){
+  const c=client(ui.client);if(!c){openClient();return}
+  const n={id:uid(),title:'',body:'',updatedAt:new Date().toISOString()};
+  c.ideas=[n,...ideasOf(c)];selectedIdea=n.id;ideaFailed=false;
+  render();await queueIdeas(c);$('#idea-title')?.focus();
+}
+function renderIdeas(m){
+  const c=client(ui.client),notes=ideasOf(c);
+  const n=notes.find(x=>x.id===selectedIdea)||notes[0];selectedIdea=n?.id||null;
+  const linked=n&&S.posts.find(p=>p.sourceIdeaId===n.id&&p.clientId===c.id);
+  m.innerHTML=`<div class="ideas-head"><div><h1>Bolsa de ideas</h1><p>${esc(c.name)} · ${notes.length} notas para crear algo después</p></div><button class="btn primary" data-act="newIdea">${ic('plus')}Nueva idea</button></div>
+  ${!n?`<div class="emptyc"><h2>Las buenas ideas empiezan con una nota</h2><p>Anotá un gancho, una historia, un link o una idea a medio cocinar. No hace falta elegir formato ni fecha.</p><button class="btn" data-act="newIdea">Escribir mi primera idea</button></div>`:`<div class="notebook"><div class="idea-list" aria-label="Notas del proyecto">${notes.map(x=>`<button class="idea-card" data-idea="${esc(x.id)}" aria-pressed="${x.id===n.id}"><b>${esc(x.title||'Sin título')}</b><small>${esc(x.body||'Una hoja en blanco')}</small></button>`).join('')}</div><section class="idea-page" aria-label="Anotador"><input id="idea-title" aria-label="Título de la idea" placeholder="Poné un título a tu idea" value="${esc(n.title)}"><textarea id="idea-body" aria-label="Texto de la idea" placeholder="¿Qué se te ocurrió?
+Escribí libremente: ganchos, guiones, referencias, links…">${esc(n.body)}</textarea><div class="idea-actions"><span class="note" id="idea-save" role="status">${ideaFailed?'No se pudo guardar. Reintentá.':ideaPending?'Guardando…':'Guardado en este navegador'}</span><button class="btn sm" data-act="retryIdea">Guardar</button><button class="btn sm danger" data-act="deleteIdea">Eliminar</button><button class="btn primary" data-act="scheduleIdea">${linked?'Ver publicación':'Llevar al calendario'}</button></div></section></div>`}`;
+  for(const [id,key] of [['idea-title','title'],['idea-body','body']])$('#'+id)?.addEventListener('input',e=>{
+    n[key]=e.target.value;n.updatedAt=new Date().toISOString();ideaFailed=false;
+    const card=[...document.querySelectorAll('[data-idea]')].find(el=>el.dataset.idea===n.id);
+    if(card){card.querySelector('b').textContent=n.title||'Sin título';card.querySelector('small').textContent=n.body||'Una hoja en blanco'}
+    queueIdeas(c).catch(()=>{});
+  });
+}
+async function scheduleIdea(){
+  await ideaWrites;if(ideaFailed){toast('Guardá la idea antes de llevarla al calendario.');return}
+  const c=client(ui.client),n=ideasOf(c).find(x=>x.id===selectedIdea);if(!n)return;
+  const existing=S.posts.find(p=>p.sourceIdeaId===n.id&&p.clientId===c.id);
+  if(existing){openEditor(existing);return}
+  newPost({clientId:c.id,title:n.title||n.body.split('\n')[0].slice(0,60),notes:n.body,sourceIdeaId:n.id,status:'idea'});
+}
+async function deleteIdea(){
+  const c=client(ui.client),n=ideasOf(c).find(x=>x.id===selectedIdea);if(!n)return;
+  const next={...c,ideas:c.ideas.filter(x=>x.id!==n.id)};await queueIdeas(next);c.ideas=next.ideas;hideModal();render();
+  toast('Nota eliminada',()=>safe(async()=>{c.ideas=[n,...ideasOf(c)];await queueIdeas(c);selectedIdea=n.id;render()}));
+}
+window.addEventListener('beforeunload',e=>{if(ideaPending||ideaFailed){e.preventDefault();e.returnValue=''}});
 
 /* ---------- FEED ---------- */
 function feedList(cid){
@@ -714,6 +773,13 @@ async function savePostFromDraft(){
   if(!draft)return;
   if(!draft.title.trim())draft.title=(draft.caption||'').split('\n')[0].slice(0,60)||TYPES[draft.type][0];
   if(draft.pinned){const others=S.posts.filter(p=>p.clientId===draft.clientId&&p.pinned&&p.id!==draft.id);if(others.length>=3){toast('Ya hay 3 fijadas en este perfil. Desfijá una primero.');return}}
+  if(draft.sourceIdeaId){
+    if(!draft.date){toast('Elegí una fecha para llevar la idea al calendario.');return}
+    const p=plain(draft);p.updatedAt=new Date().toISOString();
+    try{await IDB.put('posts',p)}catch(e){toast(storeErr(e));return}
+    const i=S.posts.findIndex(x=>x.id===p.id);if(i<0)S.posts.push(p);else S.posts[i]=p;
+    closeEditor();ui.client=p.clientId;ui.month=p.date.slice(0,7);ui.view='cal';render();toast('Idea guardada en el calendario');return;
+  }
   draft.updatedAt=new Date().toISOString();const p=draft;const wasNew=isNew;closeEditor();await savePost(p);
   toast(wasNew?'Publicación creada':'Cambios guardados');
 }
@@ -792,9 +858,11 @@ async function onImportFile(file){
   }catch(e){console.error(e);pending=null;z.innerHTML=`<div class="alert" style="margin:0">${esc(e.message||'No se pudo leer el archivo.')}</div><div class="mrow"><button class="btn" data-act="pickImport">${ic('up')}Elegir otro archivo</button></div>`}
 }
 async function doMerge(){
+  await ideaWrites;
   if(!pending)return;const b=pending;pending=null;
   try{
     const rm=Array.isArray(b.data.remove)?b.data.remove:[];
+    b.data.clients=b.data.clients.map(c=>({...c,ideas:c.ideas??ideasOf(client(c.id))}));
     await IDB.run(['clients','posts','media'],'readwrite',t=>{
       rm.forEach(id=>t.objectStore('posts').delete(id));
       b.data.clients.forEach(c=>t.objectStore('clients').put(c));
@@ -824,7 +892,7 @@ function toast(msg,undo){
 
 /* ---------- eventos ---------- */
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;ui.view=b.dataset.v;render()});
-$('#newBtn').addEventListener('click',()=>newPost());
+$('#newBtn').addEventListener('click',()=>ui.view==='ideas'?safe(newIdea):newPost());
 $('#scrim').addEventListener('click',closeEditor);
 $('#mscrim').addEventListener('click',hideModal);
 $('#importFile').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)onImportFile(f)});
@@ -838,6 +906,7 @@ document.addEventListener('click',e=>{
     const r=t.closest('[data-ratio]');if(r){ui.ratio=r.dataset.ratio;render();return}
     const sw=t.closest('[data-sw]');if(sw){ui[sw.dataset.sw]=!ui[sw.dataset.sw];render();return}
     const mo=t.closest('[data-mon]');if(mo){const v=+mo.dataset.mon;if(!v)ui.month=TODAY.slice(0,7);else{const[y,m]=ui.month.split('-').map(Number);ui.month=iso(new Date(y,m-1+v,1)).slice(0,7)}render();return}
+    const idea=t.closest('[data-idea]');if(idea){selectedIdea=idea.dataset.idea;render();return}
     const it=t.closest('[data-id]');if(it&&!a){const p=S.posts.find(x=>x.id===it.dataset.id);if(p)openEditor(p);return}
     const day=t.closest('[data-day]');if(day&&!a&&ui.view==='cal'){newPost({date:day.dataset.day});return}
   }
@@ -851,6 +920,11 @@ document.addEventListener('click',e=>{
     const col=t.closest('[data-col]');if(col&&cdraft){cdraft.color=col.dataset.col;$('#modal').querySelectorAll('[data-col]').forEach(b=>b.setAttribute('aria-pressed',b===col));const av=$('#cav .av');if(av)av.style.setProperty('--cc',cdraft.color);return}
   }
   switch(a){
+    case 'newIdea':safe(newIdea);break;
+    case 'retryIdea':ideaFailed=false;safe(()=>queueIdeas(client(ui.client)));break;
+    case 'scheduleIdea':safe(scheduleIdea);break;
+    case 'deleteIdea':showModal('<div class="db"><h2>¿Eliminar esta nota?</h2><p>Si ya la llevaste al calendario, la publicación se conserva.</p><div class="mrow"><button class="btn" data-act="mclose">Cancelar</button><button class="btn danger" data-act="confirmDeleteIdea">Eliminar nota</button></div></div>');break;
+    case 'confirmDeleteIdea':safe(deleteIdea);break;
     case 'newClient':openClient();break;
     case 'editClient':openClient(client(ui.client));break;
     case 'newStory':newPost({type:'historia'});break;
