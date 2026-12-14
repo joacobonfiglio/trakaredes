@@ -211,6 +211,8 @@ textarea{resize:vertical;min-height:130px;line-height:1.45}
 .idea-card{background:var(--paper);border:1px solid transparent;text-align:left;border-radius:10px;padding:14px;flex:none}.idea-card[aria-pressed=true]{border-color:var(--fuego);box-shadow:inset 3px 0 var(--fuego)}.idea-card b,.idea-card small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.idea-card small{color:var(--mute);margin-top:5px}
 .idea-page{padding:26px;display:flex;flex-direction:column;gap:16px}.idea-page input{font:800 26px Outfit,system-ui;border:0;background:transparent;width:100%;padding:8px 0}.idea-page textarea{width:100%;flex:1;min-height:300px;resize:vertical;border:0;background:repeating-linear-gradient(transparent,transparent 31px,var(--line) 31px,var(--line) 32px);line-height:32px;padding:0}.idea-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.idea-actions .note{margin-right:auto}
 @media(max-width:700px){.notebook{grid-template-columns:1fr}.idea-list{max-height:200px}.idea-page{padding:18px}.ideas-head{align-items:flex-start}.ideas-head h1{font-size:28px}}
+
+.cloud-bar{padding:10px max(3vw,16px);display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:14px}.cloud-bar[hidden]{display:none}.cloud-bar span{flex:1;min-width:200px}
 </style>
 </head>
 <body>
@@ -245,6 +247,8 @@ textarea{resize:vertical;min-height:130px;line-height:1.45}
   <button class="btn dark" data-act="backup" id="bkBtn">Copia de seguridad</button>
   <button class="btn primary" id="newBtn"><svg class="i"><use href="#i-plus"/></svg>Nueva publicación</button>
 </header>
+<div class="cloud-bar"><span id="cloudStatus" role="status">Abriendo contenidos…</span><button class="btn sm" id="cloudRetry" hidden>Reintentar guardado</button><button class="btn sm" id="cloudRefresh">Actualizar desde la nube</button></div>
+<div class="cloud-bar" id="legacyNotice" hidden><span>Encontramos contenidos anteriores en este navegador. Podés sumarlos como clientes recuperados sin sobrescribir lo que ya está en la nube.</span><button class="btn sm" id="recoverLocal">Recuperar contenidos locales</button></div>
 <div class="clients" id="clients" aria-label="Clientes"></div>
 <main id="main"><div class="loading">Cargando contenidos…</div></main>
 
@@ -255,7 +259,8 @@ textarea{resize:vertical;min-height:130px;line-height:1.45}
 <div class="toast" id="toast" role="status"><span id="toastMsg"></span><button id="toastUndo" hidden>Deshacer</button></div>
 <input type="file" id="importFile" accept=".zip,.json,application/zip,application/json" hidden>
 
-<script>
+<script type="module">
+import { createCloud } from "/cloud-sync.js";
 {
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -288,13 +293,12 @@ try{Object.assign(ui,JSON.parse(localStorage.getItem('traka-ui')||'{}'))}catch(e
 const saveUi=()=>{try{localStorage.setItem('traka-ui',JSON.stringify(ui))}catch(e){}};
 
 /* =========================================================
-   ALMACENAMIENTO LOCAL (IndexedDB)
-   Todo vive en el navegador: clientes, publicaciones y archivos.
+   Caché local y recuperación. La nube guarda los contenidos compartidos.
    ========================================================= */
 const IDB={
   db:null,
   open(){return new Promise((ok,ko)=>{
-    const r=indexedDB.open('traka-contenidos',1);
+    const r=indexedDB.open('traka-contenidos-cloud-v1',1);
     r.onupgradeneeded=()=>{const d=r.result;
       if(!d.objectStoreNames.contains('clients'))d.createObjectStore('clients',{keyPath:'id'});
       if(!d.objectStoreNames.contains('posts'))d.createObjectStore('posts',{keyPath:'id'});
@@ -305,7 +309,7 @@ const IDB={
   run(stores,mode,fn){return new Promise((ok,ko)=>{
     const t=this.db.transaction(stores,mode);let res;
     const q=fn(t);if(q&&'onsuccess' in q)q.onsuccess=()=>res=q.result;
-    t.oncomplete=()=>ok(res);t.onerror=()=>ko(t.error);t.onabort=()=>ko(t.error);
+    t.oncomplete=()=>{ok(res);if(mode==='readwrite'&&(Array.isArray(stores)?stores:[stores]).some(n=>['clients','posts','media'].includes(n)))Cloud.mark()};t.onerror=()=>ko(t.error);t.onabort=()=>ko(t.error);
   })},
   all(s){return this.run(s,'readonly',t=>t.objectStore(s).getAll())},
   get(s,k){return this.run(s,'readonly',t=>t.objectStore(s).get(k))},
@@ -320,6 +324,40 @@ const IDB={
 };
 const meta=async k=>(await IDB.get('meta',k))?.v;
 const setMeta=(k,v)=>IDB.put('meta',{k,v});
+
+let legacyPending=null;
+function cloudStatus({text,error}){
+  $('#cloudStatus').textContent=text;
+  $('#cloudStatus').style.color=error?'#b83a1b':'';
+  $('#cloudRetry').hidden=!error;
+}
+async function hydrateCloud(data){
+  const cached=new Map((await IDB.all('media')).map(m=>[m.id,m]));
+  const media=(data.media||[]).map(m=>m.blob?m:cached.get(m.id)?.pathname===m.pathname?{...m,blob:cached.get(m.id).blob}:m);
+  await IDB.replaceAll({clients:data.clients,posts:data.posts,media});
+  S.clients=data.clients;S.posts=data.posts;
+  URLS.forEach(u=>{if(u.startsWith('blob:'))URL.revokeObjectURL(u)});URLS.clear();
+  media.forEach(m=>URLS.set(m.id,m.blob?URL.createObjectURL(m.blob):Cloud.pathFor(m)));
+  if(S.ready)render();
+}
+const Cloud=createCloud({store:IDB,meta,setMeta,snapshot:()=>({clients:plain(S.clients),posts:plain(S.posts)}),hydrate:hydrateCloud,status:cloudStatus});
+async function recoverLocal(){
+  if(!legacyPending)return;
+  const data=legacyPending;
+  // Recover as copies so no current cloud record can be overwritten.
+  const clientIds=new Map(data.clients.map(c=>[c.id,uid()]));
+  const mediaIds=new Map(data.media.map(m=>[m.id,uid()]));
+  const mediaRef=m=>({...m,id:mediaIds.get(m.id)||m.id});
+  const clients=data.clients.map(c=>({...c,id:clientIds.get(c.id),name:c.name+' (recuperado)',ideas:(c.ideas||[]).map(n=>{const copy={...n,id:uid()};delete copy.postId;return copy}),...(c.avatar?{avatar:mediaRef(c.avatar)}:{})}));
+  const posts=data.posts.map(p=>({...p,id:uid(),clientId:clientIds.get(p.clientId),media:(p.media||[]).map(mediaRef)}));
+  await IDB.run(['clients','posts','media'],'readwrite',t=>{
+    clients.forEach(c=>t.objectStore('clients').put(c));posts.forEach(p=>t.objectStore('posts').put(p));
+    data.media.forEach(m=>t.objectStore('media').put({...m,id:mediaIds.get(m.id)}));
+  });
+  S.clients.push(...clients);S.posts.push(...posts);
+  data.media.forEach(m=>{if(m.blob)URLS.set(mediaIds.get(m.id),URL.createObjectURL(m.blob))});
+  legacyPending=null;$('#legacyNotice').hidden=true;Cloud.importingLegacy();render();
+}
 
 const URLS=new Map();
 const mu=m=>URLS.get(m.id)||m.data||'';
@@ -440,7 +478,7 @@ async function exportBackup(onProgress){
   for(const [i,m] of media.entries()){
     onProgress&&onProgress((i+1)/(media.length+1),`Empaquetando archivo ${i+1} de ${media.length}…`);
     const path=`media/${m.id}.${extOf(m.type,m.name)}`;
-    files.push({name:path,data:new Uint8Array(await m.blob.arrayBuffer())});
+    files.push({name:path,data:new Uint8Array(await (await Cloud.mediaBlob(m)).arrayBuffer())});
     index.push({id:m.id,name:m.name,type:m.type,path});
   }
   const data={app:'traka-contenidos',version:1,exportedAt:new Date().toISOString(),clients:S.clients,posts:S.posts,media:index};
@@ -529,7 +567,7 @@ function queueIdeas(c){
   if($('#idea-save'))$('#idea-save').textContent='Guardando…';
   const job=ideaWrites.then(()=>IDB.put('clients',snapshot));
   ideaWrites=job.catch(e=>{ideaFailed=true;toast(storeErr(e))}).finally(()=>{
-    ideaPending--;if($('#idea-save'))$('#idea-save').textContent=ideaFailed?'No se pudo guardar. Reintentá.':ideaPending?'Guardando…':'Guardado en este navegador';
+    ideaPending--;if($('#idea-save'))$('#idea-save').textContent=ideaFailed?'No se pudo guardar. Reintentá.':ideaPending?'Guardando…':'Guardado local · sincronizando en la nube';
   });
   return job;
 }
@@ -545,7 +583,7 @@ function renderIdeas(m){
   const linked=n&&S.posts.find(p=>p.sourceIdeaId===n.id&&p.clientId===c.id);
   m.innerHTML=`<div class="ideas-head"><div><h1>Bolsa de ideas</h1><p>${esc(c.name)} · ${notes.length} notas para crear algo después</p></div><button class="btn primary" data-act="newIdea">${ic('plus')}Nueva idea</button></div>
   ${!n?`<div class="emptyc"><h2>Las buenas ideas empiezan con una nota</h2><p>Anotá un gancho, una historia, un link o una idea a medio cocinar. No hace falta elegir formato ni fecha.</p><button class="btn" data-act="newIdea">Escribir mi primera idea</button></div>`:`<div class="notebook"><div class="idea-list" aria-label="Notas del proyecto">${notes.map(x=>`<button class="idea-card" data-idea="${esc(x.id)}" aria-pressed="${x.id===n.id}"><b>${esc(x.title||'Sin título')}</b><small>${esc(x.body||'Una hoja en blanco')}</small></button>`).join('')}</div><section class="idea-page" aria-label="Anotador"><input id="idea-title" aria-label="Título de la idea" placeholder="Poné un título a tu idea" value="${esc(n.title)}"><textarea id="idea-body" aria-label="Texto de la idea" placeholder="¿Qué se te ocurrió?
-Escribí libremente: ganchos, guiones, referencias, links…">${esc(n.body)}</textarea><div class="idea-actions"><span class="note" id="idea-save" role="status">${ideaFailed?'No se pudo guardar. Reintentá.':ideaPending?'Guardando…':'Guardado en este navegador'}</span><button class="btn sm" data-act="retryIdea">Guardar</button><button class="btn sm danger" data-act="deleteIdea">Eliminar</button><button class="btn primary" data-act="scheduleIdea">${linked?'Ver publicación':'Llevar al calendario'}</button></div></section></div>`}`;
+Escribí libremente: ganchos, guiones, referencias, links…">${esc(n.body)}</textarea><div class="idea-actions"><span class="note" id="idea-save" role="status">${ideaFailed?'No se pudo guardar. Reintentá.':ideaPending?'Guardando…':'Guardado local · sincronizando en la nube'}</span><button class="btn sm" data-act="retryIdea">Guardar</button><button class="btn sm danger" data-act="deleteIdea">Eliminar</button><button class="btn primary" data-act="scheduleIdea">${linked?'Ver publicación':'Llevar al calendario'}</button></div></section></div>`}`;
   for(const [id,key] of [['idea-title','title'],['idea-body','body']])$('#'+id)?.addEventListener('input',e=>{
     n[key]=e.target.value;n.updatedAt=new Date().toISOString();ideaFailed=false;
     const card=[...document.querySelectorAll('[data-idea]')].find(el=>el.dataset.idea===n.id);
@@ -824,7 +862,7 @@ async function openBackup(){
   const last=S.lastBackup?(d===0?'hoy':d===1?'ayer':`hace ${d} días`):'nunca';
   showModal(`<div class="dh"><h2>Copia de seguridad</h2><button class="btn ghost" data-act="mclose" aria-label="Cerrar">${ic('x')}</button></div>
   <div class="db">
-    <p class="note" style="margin:0">Todo se guarda en este navegador, en esta compu. Descargá una copia de vez en cuando: si se borran los datos del navegador o querés llevar la herramienta a otro lado, la importás y queda todo como estaba.</p>
+    <p class="note" style="margin:0">Los contenidos se sincronizan en la nube con tu usuario y contraseña de Traka. Podés abrir esta misma dirección desde otra computadora. El navegador conserva una copia local y también podés descargar un respaldo completo.</p>
     <div class="bkstat"><div><b>${S.clients.length}</b><span>clientes</span></div><div><b>${S.posts.length}</b><span>publicaciones</span></div><div><b>${media.length}</b><span>archivos · ${esc(sizeH(mediaBytes))}</span></div></div>
     <div class="bkbox"><h3>Descargar copia</h3>
       <p>Un .zip con todos los datos (<b>datos.json</b>) y las imágenes y videos (carpeta <b>media</b>). Última copia: <b>${esc(last)}</b>.</p>
@@ -892,6 +930,10 @@ function toast(msg,undo){
 
 /* ---------- eventos ---------- */
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;ui.view=b.dataset.v;render()});
+$('#cloudRetry').addEventListener('click',()=>{Cloud.sync()});
+$('#cloudRefresh').addEventListener('click',()=>safe(async()=>{if(Cloud.pending&&!confirm('Hay cambios locales sin sincronizar. Se conservarán como copia recuperable. ¿Mostrar la versión de la nube?'))return;const result=await Cloud.refresh({preserve:true});if(result.backup){legacyPending=result.backup;$('#legacyNotice').hidden=false}}));
+$('#recoverLocal').addEventListener('click',()=>safe(recoverLocal));
+window.addEventListener('beforeunload',e=>{if(Cloud.pending){e.preventDefault();e.returnValue=''}});
 $('#newBtn').addEventListener('click',()=>ui.view==='ideas'?safe(newIdea):newPost());
 $('#scrim').addEventListener('click',closeEditor);
 $('#mscrim').addEventListener('click',hideModal);
@@ -954,22 +996,18 @@ async function boot(){
   if(!window.indexedDB){$('#main').innerHTML='<div class="loading">Este navegador no permite guardar datos. Abrí la herramienta en Chrome, Edge o Firefox (fuera del modo incógnito).</div>';return}
   try{await IDB.open()}catch(e){console.error(e);$('#main').innerHTML='<div class="loading">No se pudo abrir el almacenamiento del navegador. Si estás en modo incógnito, abrila en una ventana normal.</div>';return}
   try{navigator.storage?.persist?.()}catch(e){}
-  let clients=await IDB.all('clients'),posts=await IDB.all('posts');
-  if(!clients.length&&!posts.length&&!(await meta('started'))){
-    const d=(await fromLegacy())||seed();
-    await IDB.run(['clients','posts'],'readwrite',t=>{d.clients.forEach(c=>t.objectStore('clients').put(c));d.posts.forEach(p=>t.objectStore('posts').put(p))});
-    clients=d.clients;posts=d.posts;
-  }
-  await setMeta('started',true);
-  S.clients=clients.sort((a,b)=>String(a.name).localeCompare(String(b.name)));S.posts=posts;
-  for(const m of await IDB.all('media'))if(m.blob)URLS.set(m.id,URL.createObjectURL(m.blob));
+  S.clients=await IDB.all('clients');S.posts=await IDB.all('posts');
+  // The old IndexedDB database is retained intact as the migration backup.
+  const result=await Cloud.start(()=>({...seed(),media:[]}));
+  legacyPending=result.legacy;
+  $('#legacyNotice').hidden=!legacyPending;
   S.lastBackup=(await meta('lastBackup'))||null;
   S.ready=true;render();
-  cleanOrphans().catch(()=>{});
+  // Keep local files available for recovery; remote media is never deleted automatically.
   const d=daysSince(S.lastBackup);
   if(S.posts.length>5&&(d===null||d>=7))setTimeout(()=>toast(d===null?'Todavía no descargaste ninguna copia de seguridad.':`Hace ${d} días que no descargás una copia de seguridad.`,null),1200);
 }
-boot();
+boot().catch(e=>{console.error(e);$('#main').innerHTML='<div class="loading">No pudimos abrir los contenidos. Tus datos anteriores siguen guardados. Recargá para reintentar.</div>'});
 }
 </script>
 </body>
