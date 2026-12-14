@@ -16,14 +16,14 @@ Cada navegador mantiene una caché en `traka-contenidos-cloud-v1`. El almacenami
 
 Los ejemplos de un navegador nuevo no inicializan el plan remoto hasta que se hace un cambio. El botón **Actualizar desde la nube** trae la versión guardada por otro equipo. Las preferencias de interfaz siguen siendo propias de cada navegador.
 
-## Activación pendiente antes de publicar
+## Configuración y uso
 
-1. En el proyecto Vercel `trakaredes` (`prj_QLtR8DjiufF4XBdI3dwsOGYtnUZw`), crear un almacén Vercel Blob con acceso **Private** y conectarlo al proyecto.
+1. El proyecto Vercel `trakaredes` tiene conectado el almacén privado `trakaredes-contenidos` (`store_gy3oZV6GWDD36Vvc`).
 2. Confirmar que el proyecto recibe `BLOB_STORE_ID` (OIDC) o `BLOB_READ_WRITE_TOKEN`, según el método de conexión. Mantener `TRAKA_USER` y `TRAKA_PASS` en Production.
-3. Publicar esta rama y abrir `https://trakaredes.vercel.app/` desde el navegador que contiene los contenidos actuales. Esperar a **Guardado en la nube**.
+3. Abrir `https://trakaredes.vercel.app/` desde el navegador que contiene los contenidos actuales. Esperar a **Guardado en la nube**.
 4. Abrir la misma dirección en otra computadora, entrar con el usuario y contraseña habituales y verificar los contenidos.
 
-La conexión MCP de Vercel disponible durante la implementación rechazó la creación del Blob con HTTP 403. El cambio queda preparado en una rama; no se reemplaza la versión de producción hasta activar el almacenamiento.
+El almacén usa acceso privado con OIDC y está conectado a los entornos Production y Preview. Los usuarios siguen entrando con las credenciales de Traka.
 
 ## Copias de seguridad
 
