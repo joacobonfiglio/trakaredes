@@ -1,43 +1,42 @@
 # Traka Contenidos
 
-Planificador de contenidos de Instagram para los clientes de Traka (feed, calendario y tablero).
+Planificador de Instagram para clientes de Traka: feed, calendario, tablero y bolsa de ideas.
 
-## Dónde se guardan los datos
+## Guardado compartido entre computadoras
 
-Todo queda en el navegador (IndexedDB): clientes, publicaciones, imágenes y videos. No hay base de datos ni servidor.
+La nueva versión conserva el acceso actual con `TRAKA_USER` y `TRAKA_PASS`. Clientes, publicaciones, ideas y referencias de archivos se guardan en un Blob privado; las imágenes y los videos también permanecen en almacenamiento privado. Los archivos se suben directamente desde el navegador, incluidos videos de hasta 250 MB, sin enviarlos a través de una función de 4,5 MB.
 
-- Los datos quedan ligados al navegador **y a la dirección web** donde se abre la herramienta. Si cambiás de dominio (por ejemplo, de `*.vercel.app` a un subdominio propio), descargá una copia antes e importala en la nueva dirección.
-- No borres los "datos de sitios" del navegador al limpiar la caché.
-- El modo incógnito no guarda nada.
+Las API verifican la contraseña y el origen de las escrituras. La versión del plan se guarda con ETag y escrituras condicionales: una computadora no puede sobrescribir una versión más reciente. Si hay un conflicto, se puede descargar una copia y cargar la versión de la nube, conservando los cambios locales como recuperables.
 
-## Copia de seguridad
+Cada navegador mantiene una caché en `traka-contenidos-cloud-v1`. El almacenamiento anterior, `traka-contenidos`, se conserva intacto. Al abrir por primera vez:
 
-Botón **Copia de seguridad** (arriba a la derecha):
+- Si la nube está vacía, los contenidos anteriores se trasladan automáticamente.
+- Si ya existe un plan en la nube, aparece una opción para añadir los contenidos locales como clientes recuperados, sin sobrescribir registros.
+- Si no hay conexión, se abre la caché local y se muestra el estado pendiente. Los cambios no se marcan como sincronizados hasta que el servidor confirma el guardado.
 
-- **Descargar copia**: genera `traka-contenidos-copia-AAAA-MM-DD.zip` con
-  - `datos.json`: clientes y publicaciones (texto legible, se puede llevar a cualquier otra herramienta o base de datos).
-  - `media/`: todas las imágenes y videos con su id como nombre.
-- **Importar copia**: reemplaza lo que hay por el contenido de una copia.
+Los ejemplos de un navegador nuevo no inicializan el plan remoto hasta que se hace un cambio. El botón **Actualizar desde la nube** trae la versión guardada por otro equipo. Las preferencias de interfaz siguen siendo propias de cada navegador.
 
-La app avisa si pasan más de 7 días sin descargar una copia.
+## Activación pendiente antes de publicar
 
-## Acceso con usuario y contraseña
+1. En el proyecto Vercel `trakaredes` (`prj_QLtR8DjiufF4XBdI3dwsOGYtnUZw`), crear un almacén Vercel Blob con acceso **Private** y conectarlo al proyecto.
+2. Confirmar que el proyecto recibe `BLOB_STORE_ID` (OIDC) o `BLOB_READ_WRITE_TOKEN`, según el método de conexión. Mantener `TRAKA_USER` y `TRAKA_PASS` en Production.
+3. Publicar esta rama y abrir `https://trakaredes.vercel.app/` desde el navegador que contiene los contenidos actuales. Esperar a **Guardado en la nube**.
+4. Abrir la misma dirección en otra computadora, entrar con el usuario y contraseña habituales y verificar los contenidos.
 
-`proxy.js` pide usuario y contraseña antes de mostrar cualquier página (Basic Auth, verificado en el servidor de Vercel).
+La conexión MCP de Vercel disponible durante la implementación rechazó la creación del Blob con HTTP 403. El cambio queda preparado en una rama; no se reemplaza la versión de producción hasta activar el almacenamiento.
 
-1. Vercel → proyecto → **Settings → Environment Variables**: crear `TRAKA_USER` y `TRAKA_PASS` (entorno Production y Preview).
-2. **Deployments → ⋯ → Redeploy** para que tomen efecto.
+## Copias de seguridad
 
-Sin esas dos variables, la web muestra un aviso y no deja entrar a nadie.
+**Copia de seguridad → Descargar copia** genera un ZIP con `datos.json` y todas las imágenes y videos, incluidos los que se descargan del almacenamiento privado. **Importar copia** permite añadir registros o reemplazar el plan actual; los cambios se sincronizan en la nube. No se eliminan automáticamente archivos remotos.
 
-## Deploy en Vercel
+## Desarrollo y validación
 
-1. Crear un repo en GitHub (por ejemplo `traka-contenidos`) y subir estos archivos.
-2. En Vercel: **Add New → Project → Import** el repo. Framework: **Other**. Sin comando de build. Deploy.
-3. Cada push a `main` vuelve a publicar. Los datos no se tocan con los deploys, porque viven en el navegador.
+```sh
+npm ci
+npm test
+npm run build
+```
 
-## Bolsa de ideas
+El build genera `dist/index.html`, `cloud-sync.js` y el cliente de subida empaquetado localmente. Las funciones están en `api/` y cada una verifica la autenticación además del proxy existente.
 
-En cada cliente, la pestaña **Ideas** funciona como un anotador con título y texto libre, guardado automático y eliminación con deshacer. Las notas se guardan dentro del cliente y se incluyen en las copias de seguridad existentes.
-
-**Llevar al calendario** abre una publicación con el título y el texto en notas internas. Elegí fecha y formato y guardá para crearla. Cancelar conserva la nota sin crear publicaciones. La nota original permanece y **Ver publicación** abre la publicación vinculada.
+Las pruebas cubren autenticación, persistencia del plan y las ideas, conflictos por ETag, apertura desde otra computadora, cambios sin conexión y migración conservando intactos los archivos originales. Se requiere una prueba final con el Blob conectado para verificar las subidas reales y el acceso entre dispositivos en producción.
