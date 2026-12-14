@@ -41,6 +41,18 @@ test('API authorization fails closed and checks the origin for writes', () => {
   assert.equal(authorized({ headers: {} }, env), false);
   assert.equal(authorized({ headers }, {}), false);
   assert.equal(authorized({ headers: { authorization: headers.authorization } }, { ...env, TRAKA_PASS: 'otra' }), false);
+  const priorUser=process.env.TRAKA_USER, priorPass=process.env.TRAKA_PASS;
+  Object.assign(process.env,env);
+  try {
+    let code=200;
+    const res={setHeader(){},status(n){code=n;return this},json(){}};
+    assert.equal(guard({method:'PUT',headers:{...headers,host:'traka.test',origin:'https://evil.test'}},res),false);
+    assert.equal(code,403);
+    assert.equal(guard({method:'PUT',headers:{...headers,host:'traka.test',origin:'https://traka.test'}},res),true);
+  } finally {
+    if(priorUser===undefined)delete process.env.TRAKA_USER;else process.env.TRAKA_USER=priorUser;
+    if(priorPass===undefined)delete process.env.TRAKA_PASS;else process.env.TRAKA_PASS=priorPass;
+  }
 });
 test('snapshot round trip preserves posts and ideas and refuses stale writers', async () => {
   const storage = mockStorage(), data = base();

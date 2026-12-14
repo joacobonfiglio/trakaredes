@@ -11,7 +11,7 @@ export default async function handler(req, res) {
     for (const header of ['content-type','content-length','content-range','accept-ranges']) { const v = item.headers.get(header); if (v) res.setHeader(header, v); }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.status(item.headers.has('content-range') ? 206 : 200);
-    if (req.method === 'HEAD') return res.end();
+    if (req.method === 'HEAD') { await item.stream.cancel(); return res.end(); }
     Readable.fromWeb(item.stream).on('error', () => res.destroy()).pipe(res);
   } catch { res.status(503).end(); }
 }
